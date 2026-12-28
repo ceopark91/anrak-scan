@@ -50,6 +50,8 @@ final class BluetoothRemote implements Remote {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private BluetoothHidDevice hid;
     private BluetoothDevice connected;
+    /** 끌기 중이면 1(왼쪽 버튼), 아니면 0 */
+    private int buttons;
     private float restX, restY;
     private long lastMove;
     private boolean closed;
@@ -122,14 +124,14 @@ final class BluetoothRemote implements Remote {
         if (ix == 0 && iy == 0) return;
         restX -= ix;
         restY -= iy;
-        mouse(0, ix, iy, 0);
+        mouse(buttons, ix, iy, 0);
     }
 
     private static int clamp(int v) { return Math.max(-2000, Math.min(2000, v)); }
 
     @Override public void send(String cmd, String arg) {
         switch (cmd) {
-            case "c": mouse(1, 0, 0, 0); ui.postDelayed(() -> mouse(0, 0, 0, 0), 40); break;
+            case "c": mouse(1, 0, 0, 0); ui.postDelayed(() -> mouse(buttons, 0, 0, 0), 30); break;
             case "l": mouse(1, 0, 0, 0); ui.postDelayed(() -> mouse(0, 0, 0, 0), 800); break;
             case "s": scroll(arg); break;
             case "z": break; // 마우스는 절대 위치를 몰라 가운데로 보낼 수 없다.
@@ -144,6 +146,8 @@ final class BluetoothRemote implements Remote {
             case "L": key(0x50); break;
             case "R": key(0x4F); break;
             case "O": key(0x28); break;
+            case "m1": buttons = 1; mouse(1, 0, 0, 0); break;
+            case "m0": buttons = 0; mouse(0, 0, 0, 0); break;
             case "t": type(arg); break;
             case "bs": stroke(KeyText.BACKSPACE); break;
             case "en": stroke(KeyText.ENTER); break;

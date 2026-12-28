@@ -25,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
@@ -50,26 +51,28 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private static final int KEY_DOWN = 0xFF3A3F4A;
     private static final int SETTLE_MS = 100, REPEAT_AFTER_MS = 400, REPEAT_MS = 130;
     /** 이동을 모아 보내는 간격. 너무 자주 보내면 블루투스가 밀려 늦게 따라온다. */
-    private static final float SEND_SEC = 0.014f;
+    private static final int SEND_MS = 11;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final PointerMath math = new PointerMath();
+    private final TouchMath touch = new TouchMath();
     private final float[] up = {0, 0, 1};
     private SharedPreferences prefs;
     private SensorManager sensors;
     private Remote remote;
-    private boolean linked, arrowMode, frozen;
-    private float moveX, moveY, moveTime;
+    private boolean linked, frozen, sensing;
+    private PadView.Mode mode = PadView.Mode.TOUCH;
+    private float moveX, moveY;
+    private long movedAt;
     private long lastGyro;
     private float sensitivity;
-    private TextView status, pointerTab, arrowTab;
-    private LinearLayout tabs;
+    private TextView status;
+    private final java.util.EnumMap<PadView.Mode, TextView> tabs = new java.util.EnumMap<>(PadView.Mode.class);
     private PadView pad;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("remote", MODE_PRIVATE);
-        sensitivity = prefs.getFloat("speed", 1);
         sensors = getSystemService(SensorManager.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(build());
@@ -82,6 +85,18 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
+        sense();
+    }
+
+    private boolean resumed;
+
+    /** 자이로는 모션 방식일 때만 켠다. */
+    private void sense() {
+        boolean want = resumed && mode == PadView.Mode.MOTION;
+        if (want == sensing) return;
+        sensing = want;
+        if (!want) { sensors.unregisterListener(this); return; }
         lastGyro = 0;
         math.reset();
         sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), 5_000);
@@ -89,7 +104,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     }
 
     @Override protected void onPause() {
-        sensors.unregisterListener(this);
+        resumed = false;
+        sense();
         super.onPause();
     }
 
@@ -110,14 +126,28 @@ public final class MainActivity extends Activity implements SensorEventListener 
         float dt = lastGyro == 0 ? 0 : (e.timestamp - lastGyro) * 1e-9f;
         lastGyro = e.timestamp;
         boolean moved = math.step(e.values[0], e.values[1], e.values[2], up[0], up[1], up[2], dt, sensitivity);
-        if (!linked || arrowMode || frozen) return;
-        if (moved) { moveX += math.dx; moveY += math.dy; }
-        moveTime += dt;
-        if (moveTime < SEND_SEC) return;
-        moveTime = 0;
-        if (moveX == 0 && moveY == 0) return;
-        remote.move(moveX, moveY);
-        math.sent(moveX, moveY);
+        if (!moved || !linked || frozen) return;
+        math.sent(math.dx, math.dy);
+        nudge(math.dx, math.dy);
+    }
+
+    /** 이동을 모아서 일정한 간격으로 보낸다. 남은 이동도 빠뜨리지 않는다. */
+    private void nudge(float dx, float dy) {
+        moveX += dx;
+        moveY += dy;
+        long wait = movedAt + SEND_MS - SystemClock.uptimeMillis();
+        main.removeCallbacks(flush);
+        if (wait <= 0) flushMoves(); else main.postDelayed(flush, wait);
+    }
+
+    private final Runnable flush = this::flushMoves;
+
+    private void flushMoves() {
+        main.removeCallbacks(flush);
+        if (remote != null && linked && (moveX != 0 || moveY != 0)) {
+            remote.move(moveX, moveY);
+            movedAt = SystemClock.uptimeMillis();
+        }
         moveX = moveY = 0;
     }
 
@@ -127,8 +157,10 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private void hold(boolean down) {
         main.removeCallbacks(unfreeze);
         if (!down) { main.postDelayed(unfreeze, SETTLE_MS); return; }
-        if (!frozen && linked && !arrowMode && math.rewind()) remote.move(math.dx, math.dy);
-        moveX = moveY = 0;
+        if (!frozen && sensing) {
+            flushMoves();
+            if (math.rewind()) nudge(math.dx, math.dy);
+        }
         frozen = true;
     }
 
@@ -154,17 +186,23 @@ public final class MainActivity extends Activity implements SensorEventListener 
         root.addView(keys(icon(R.drawable.ic_mute, "음소거", "q"), icon(R.drawable.ic_vol_down, "음량 작게", "d"),
                 icon(R.drawable.ic_vol_up, "음량 크게", "u"), icon(R.drawable.ic_play, "재생·멈춤", "y"), keyboard()), size(64, 8));
 
-        tabs = row();
-        pointerTab = tab("포인터", false);
-        arrowTab = tab("방향키", true);
-        tabs.addView(pointerTab, weight(1));
-        tabs.addView(arrowTab, weight(1));
-        root.addView(tabs, size(52, 12));
+        LinearLayout modes = row();
+        modes.addView(tab("터치패드", PadView.Mode.TOUCH), weight(1));
+        modes.addView(tab("방향키", PadView.Mode.ARROWS), weight(1));
+        modes.addView(tab("모션", PadView.Mode.MOTION), weight(1));
+        root.addView(modes, size(52, 12));
 
         pad = new PadView(this, KEY, KEY_DOWN, Color.WHITE, DIM, new PadView.Listener() {
             @Override public void hold(boolean down) { MainActivity.this.hold(down); }
-            @Override public void tap() { send(arrowMode ? "O" : "c", ""); }
-            @Override public void longPress() { send(arrowMode ? "P" : "l", ""); }
+            @Override public void moveStart() { touch.begin(); }
+            @Override public void move(float x, float y, float dt) {
+                touch.step(x, y, dt, sensitivity);
+                nudge(touch.dx, touch.dy);
+            }
+            @Override public void tap() { flushMoves(); send(mode == PadView.Mode.ARROWS ? "O" : "c", ""); }
+            @Override public void longPress() { flushMoves(); send(mode == PadView.Mode.ARROWS ? "P" : "l", ""); }
+            @Override public void drag(boolean down) { flushMoves(); send(down ? "m1" : "m0", ""); }
+            @Override public void back() { send("b", ""); }
             @Override public void scroll(String dir) { send("s", dir); }
             @Override public void key(String dir) { send(dir, ""); }
         });
@@ -173,20 +211,26 @@ public final class MainActivity extends Activity implements SensorEventListener 
         root.addView(pad, pp);
 
         root.addView(keys(wide(R.drawable.ic_back, "뒤로", "b"), wide(R.drawable.ic_home, "홈", "h")), size(80, 12));
-        setArrowMode(false);
+        setMode(PadView.Mode.valueOf(prefs.getString("pad", "TOUCH")));
         return root;
     }
 
-    private void setArrowMode(boolean on) {
-        arrowMode = on;
-        pad.setArrows(on);
-        for (TextView t : new TextView[]{pointerTab, arrowTab}) {
-            boolean picked = (t == arrowTab) == on;
+    private void setMode(PadView.Mode m) {
+        mode = m;
+        prefs.edit().putString("pad", m.name()).apply();
+        sensitivity = prefs.getFloat(speedKey(), 1);
+        pad.setMode(m);
+        sense();
+        tabs.forEach((k, t) -> {
+            boolean picked = k == m;
             t.setTextColor(picked ? BG : DIM);
             ((GradientDrawable) ((RippleDrawable) t.getBackground()).getDrawable(0)).setColor(picked ? Color.WHITE : KEY);
             t.setSelected(picked);
-        }
+        });
     }
+
+    /** 빠르기는 터치패드와 모션을 따로 기억한다. */
+    private String speedKey() { return mode == PadView.Mode.MOTION ? "speed" : "speed_touch"; }
 
     private void showSettings() {
         new AlertDialog.Builder(this).setTitle("설정")
@@ -206,7 +250,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void send(String cmd, String arg) {
         if (remote == null || !linked) { toastStatus(); return; }
-        buzz(cmd.equals("s") ? 6 : 14);
+        buzz(cmd.equals("s") ? 6 : cmd.equals("l") || cmd.equals("m1") ? 28 : 14);
         remote.send(cmd, arg);
     }
 
@@ -254,9 +298,10 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void connectWifi(String host, String code) {
         disconnect();
-        tabs.setVisibility(View.GONE);
-        setArrowMode(false);
-        pad.setScrollStep(44);
+        // 방향키와 끌기는 티비 앱이 아직 받지 못한다.
+        tabs.get(PadView.Mode.ARROWS).setVisibility(View.GONE);
+        if (mode == PadView.Mode.ARROWS) setMode(PadView.Mode.TOUCH);
+        pad.setOptions(44, false);
         prefs.edit().putString("mode", "wifi").putString("host", host).putString("code", code).apply();
         remote = new WifiRemote(host, code, this::onStatus);
     }
@@ -345,8 +390,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void connectBluetooth(String device) {
         disconnect();
-        tabs.setVisibility(View.VISIBLE);
-        pad.setScrollStep(24);
+        tabs.get(PadView.Mode.ARROWS).setVisibility(View.VISIBLE);
+        pad.setOptions(20, true);
         remote = new BluetoothRemote(this, adapter(), device == null ? null : adapter().getRemoteDevice(device), this::onStatus);
     }
 
@@ -413,7 +458,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         });
         new AlertDialog.Builder(this).setTitle("포인터 빠르기").setView(bar)
                 .setPositiveButton("확인", null)
-                .setOnDismissListener(d -> prefs.edit().putFloat("speed", sensitivity).apply()).show();
+                .setOnDismissListener(d -> prefs.edit().putFloat(speedKey(), sensitivity).apply()).show();
     }
 
     // ---- 그리기 도우미 ----
@@ -455,11 +500,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
         return new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), bg, null);
     }
 
-    private TextView tab(String s, boolean arrow) {
+    private TextView tab(String s, PadView.Mode m) {
         TextView t = label(s, 15, DIM);
         t.setGravity(Gravity.CENTER);
         t.setBackground(face());
-        t.setOnClickListener(v -> setArrowMode(arrow));
+        t.setOnClickListener(v -> setMode(m));
+        tabs.put(m, t);
         return t;
     }
 

@@ -13,7 +13,7 @@ adb('shell', 'am', 'start', '-n', TV + '/.MainActivity'); time.sleep(6)
 code = re.search(r'name="code">(\d{6})<', adb('shell', 'run-as', TV, 'cat', 'shared_prefs/pairing.xml')).group(1)
 adb('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services', TV + '/' + TV + '.PointerService')
 adb('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1')
-xml = f'<map><string name="mode">wifi</string><string name="host">127.0.0.1</string><string name="code">{code}</string></map>'
+xml = f'<map><string name="mode">wifi</string><string name="pad">MOTION</string><string name="host">127.0.0.1</string><string name="code">{code}</string></map>'
 adb('shell', 'run-as', PH, 'mkdir', '-p', 'shared_prefs')
 adb('shell', f"run-as {PH} sh -c 'cat > shared_prefs/remote.xml'", input=xml)
 adb('emu', 'sensor', 'set', 'acceleration', '0:0:9.81')
@@ -54,4 +54,18 @@ l, t, r, b = map(int, m.groups())
 time.sleep(4)  # 좌표를 읽는 동안 꺼졌던 접근성 서비스가 다시 붙기를 기다린다
 adb('shell', 'input', 'tap', str((l + r) // 2), str((t + b) // 2)); time.sleep(3)
 shot('11_글자입력')
+if 'FATAL EXCEPTION' in adb('logcat', '-d'): print(adb('logcat', '-d', '*:E')); sys.exit('실패: 앱이 꺼짐')
+
+# 터치패드: 실제로 손가락을 밀고 톡 쳐 본다
+adb('shell', 'am', 'force-stop', PH)
+adb('shell', f"run-as {PH} sh -c 'cat > shared_prefs/remote.xml'", input=xml.replace('MOTION', 'TOUCH'))
+adb('shell', 'am', 'start', '-n', PH + '/.MainActivity'); time.sleep(5)
+def swipe(*v): adb('shell', 'input', 'swipe', *map(str, v)); time.sleep(.6); return pointer()
+a = swipe(300, 1200, 330, 1200, 300)
+b = swipe(300, 1200, 600, 1200, 300); c = swipe(400, 1500, 400, 1200, 300)
+slow = swipe(400, 1200, 300, 1200, 1500)
+shot('12_터치패드')
+adb('shell', 'input', 'tap', '400', '1300'); time.sleep(.5); d = pointer()  # 톡 쳐도 포인터는 그대로
+print('터치', a, b, c, d, slow)
+if not (a and b and c and b[0] > a[0] and c[1] < b[1] and d == slow and slow[0] < c[0]): sys.exit('실패: 터치패드')
 if 'FATAL EXCEPTION' in adb('logcat', '-d'): print(adb('logcat', '-d', '*:E')); sys.exit('실패: 앱이 꺼짐')
