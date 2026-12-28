@@ -4,6 +4,9 @@ on:
     branches: [main, claude/project-thread-utgxdn]
     paths: ['tv-pointer/**', '.github/workflows/tv-pointer.yml']
   workflow_dispatch:
+concurrency:
+  group: tv-pointer-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
