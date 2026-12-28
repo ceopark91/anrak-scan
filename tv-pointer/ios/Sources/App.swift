@@ -43,7 +43,7 @@ final class Mover: ObservableObject {
     }
 }
 
-private let background = Color(red: 0.086, green: 0.094, blue: 0.11)
+private let screenColor = Color(red: 0.086, green: 0.094, blue: 0.11)
 private let keyColor = Color(red: 0.153, green: 0.165, blue: 0.192)
 private let dim = Color(red: 0.72, green: 0.745, blue: 0.784)
 
@@ -81,7 +81,7 @@ struct RemoteView: View {
             }.frame(height: 56)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(background.ignoresSafeArea())
+        .background(screenColor.ignoresSafeArea())
         .onChange(of: phase) { $0 == .active ? resume() : pause() }
         .onAppear {
             mover.sensitivity = sensitivity

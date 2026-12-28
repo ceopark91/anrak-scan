@@ -25,36 +25,49 @@ jobs:
           mkdir -p ../out
           cp tv/build/outputs/apk/release/tv-release.apk ../out/TvPointer_TV.apk
           cp phone/build/outputs/apk/release/phone-release.apk ../out/TvPointer_Galaxy.apk
-      - name: 가상 기기 시험
+      - run: cp android/tv/build/outputs/apk/debug/tv-debug.apk android/phone/build/outputs/apk/debug/phone-debug.apk .
+        working-directory: tv-pointer
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: tv-pointer/out }
+      - uses: actions/upload-artifact@v4
+        with: { name: debug-apk, path: tv-pointer/*-debug.apk }
+  tv-test:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: debug-apk, path: tv-pointer }
+      - name: 가상 티비 시험
         working-directory: tv-pointer
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           mkdir -p shots
-          start() { # 이름 이미지 기기
-            yes | sdkmanager --install emulator platform-tools "$2" >/dev/null
-            echo no | avdmanager create avd -n "$1" -k "$2" -d "$3" >/dev/null
-            emulator -avd "$1" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >"emu_$1.log" 2>&1 &
-            timeout 420 bash -c 'adb wait-for-device; until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done' || { tail -40 "emu_$1.log"; exit 1; }
-            sleep 20
-          }
-          start tv 'system-images;android-26;android-tv;x86' tv_1080p
-          adb install -r android/tv/build/outputs/apk/debug/tv-debug.apk
+          source test/start_emulator.sh 'system-images;android-26;android-tv;x86' tv_1080p
+          adb install -r tv-debug.apk
           python3 test/tv_e2e.py shots
-          adb emu kill; sleep 10
-          start phone 'system-images;android-34;default;x86_64' pixel_5
-          adb install -r android/tv/build/outputs/apk/debug/tv-debug.apk
-          adb install -r android/phone/build/outputs/apk/debug/phone-debug.apk
-          python3 test/phone_e2e.py shots
-          adb emu kill || true
-      - name: 시험 화면 묶기
-        if: always()
-        working-directory: tv-pointer
-        run: mkdir -p out shots && zip -qr out/test-shots.zip shots
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: android, path: tv-pointer/out }
+        with: { name: shots-tv-test, path: tv-pointer/shots }
+  phone-test:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: debug-apk, path: tv-pointer }
+      - name: 가상 폰 시험
+        working-directory: tv-pointer
+        run: |
+          mkdir -p shots
+          source test/start_emulator.sh 'system-images;android-34;default;x86_64' pixel_5
+          adb install -r tv-debug.apk
+          adb install -r phone-debug.apk
+          python3 test/phone_e2e.py shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots-phone-test, path: tv-pointer/shots }
   ios:
     runs-on: macos-15
     timeout-minutes: 30
@@ -90,16 +103,20 @@ jobs:
         if: always()
         with: { name: ios, path: tv-pointer/out }
   release:
-    needs: [android, ios]
+    needs: [android, ios, tv-test, phone-test]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
-        with: { path: out, merge-multiple: true }
+        with: { path: got }
+      - run: |
+          mkdir -p out && cp got/android/* got/ios/* out/ || true
+          mkdir -p shots && cp got/shots-*/* got/ios/*.png shots/ || true
+          rm -f out/*.png; zip -qrj out/test-shots.zip shots || true
       # 안락 스캔의 'latest'는 건드리지 않고 별도 이름으로 올린다.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete tv-pointer -y --cleanup-tag || true
-          gh release create tv-pointer out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 안드로이드 ${{ needs.android.result }} · 아이폰 ${{ needs.ios.result }}"
+          gh release create tv-pointer out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 안드로이드 ${{ needs.android.result }} · 아이폰 ${{ needs.ios.result }} · 티비 시험 ${{ needs.tv-test.result }} · 폰 시험 ${{ needs.phone-test.result }}"
