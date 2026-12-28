@@ -1,0 +1,9 @@
+build/
+.gradle/
+local.properties
+out/
+shots/
+emu_*.log
+__pycache__/
+*.xcodeproj
+ios/Info.plist

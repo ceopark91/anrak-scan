@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.anrak.tvpointer.phone'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.anrak.tvpointer.phone'
+        minSdk 28
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+    // 스토어에 올리지 않는 개인 설치용 앱이라 공개된 디버그 열쇠로 서명한다.
+    // 열쇠가 매번 바뀌면 덮어쓰기 업데이트가 안 되므로 저장소에 고정해 둔다.
+    signingConfigs {
+        debug {
+            storeFile rootProject.file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.debug } }
+    lint { checkReleaseBuilds false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
