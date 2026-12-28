@@ -2,6 +2,7 @@ package com.anrak.tvpointer.tv;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.Intent;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -216,7 +217,7 @@ public final class PointerService extends AccessibilityService implements Protoc
             case "z": x = width / 2f; y = height / 2f; show(); break;
             case "s": show(); scroll(arg); break;
             case "b": performGlobalAction(GLOBAL_ACTION_BACK); break;
-            case "h": performGlobalAction(GLOBAL_ACTION_HOME); break;
+            case "h": home(); break;
             case "r": performGlobalAction(GLOBAL_ACTION_RECENTS); break;
             case "u": volume(AudioManager.ADJUST_RAISE); break;
             case "d": volume(AudioManager.ADJUST_LOWER); break;
@@ -225,6 +226,12 @@ public final class PointerService extends AccessibilityService implements Protoc
             case "t": type(arg); break;
             default: Log.w(TAG, "모르는 명령 " + cmd);
         }
+    }
+
+    /** 안드로이드 8 티비에서는 접근성의 홈 동작이 먹지 않아 홈 화면을 직접 연다. */
+    private void home() {
+        if (Build.VERSION.SDK_INT >= 29) { performGlobalAction(GLOBAL_ACTION_HOME); return; }
+        startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
     private void volume(int direction) {

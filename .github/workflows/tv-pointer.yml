@@ -108,20 +108,29 @@ jobs:
         if: always()
         with: { name: ios, path: tv-pointer/out }
   release:
-    needs: [android, ios, tv-test, phone-test]
-    if: always()
+    needs: [android, tv-test, phone-test]
+    if: always() && needs.android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with: { path: got }
-      - run: |
-          mkdir -p out && cp got/android/* got/ios/* out/ || true
-          mkdir -p shots && cp got/shots-*/* got/ios/*.png shots/ || true
-          rm -f out/*.png; zip -qrj out/test-shots.zip shots || true
       # 안락 스캔의 'latest'는 건드리지 않고 별도 이름으로 올린다.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          zip -qrj test-shots.zip got/shots-*
           gh release delete tv-pointer -y --cleanup-tag || true
-          gh release create tv-pointer out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 안드로이드 ${{ needs.android.result }} · 아이폰 ${{ needs.ios.result }} · 티비 시험 ${{ needs.tv-test.result }} · 폰 시험 ${{ needs.phone-test.result }}"
+          gh release create tv-pointer got/android/*.apk test-shots.zip --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 티비 시험 ${{ needs.tv-test.result }} · 폰 시험 ${{ needs.phone-test.result }}"
+  # 맥 빌드는 오래 기다릴 때가 있어 안드로이드 파일을 먼저 올리고 나중에 더한다.
+  release-ios:
+    needs: [ios, release]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ios, path: got }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload tv-pointer got/* --clobber
