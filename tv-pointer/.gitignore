@@ -7,3 +7,6 @@ emu_*.log
 __pycache__/
 *.xcodeproj
 ios/Info.plist
+ios/Payload/
+ios/simbuild/
+fake_tv.log

@@ -55,8 +55,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: android, path: tv-pointer/out }
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo xcode-select -s /Applications/Xcode_16.4.app || true; xcodebuild -version
+      - name: 계산 확인
+        run: |
+          swiftc tv-pointer/ios/Sources/PointerMath.swift tv-pointer/test/ios/main.swift -o /tmp/check && /tmp/check
+      - name: IPA 빌드 (서명 없이)
+        working-directory: tv-pointer/ios
+        run: |
+          set -o pipefail
+          brew install xcodegen && xcodegen generate
+          xcodebuild -project TvPointer.xcodeproj -scheme TvPointer -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|warning:|BUILD'
+          mkdir -p Payload ../out && cp -R build/Build/Products/Release-iphoneos/TvPointer.app Payload/
+          zip -qry ../out/TvPointer_iPhone.ipa Payload
+      - name: 화면 찍기
+        working-directory: tv-pointer/ios
+        run: |
+          xcodebuild -project TvPointer.xcodeproj -scheme TvPointer -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build | grep -E 'error:|BUILD'
+          ID=$(xcrun simctl list devices available | grep -m1 -E 'iPhone 1[56]' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot $ID; xcrun simctl bootstatus $ID -b >/dev/null
+          xcrun simctl install $ID simbuild/Build/Products/Debug-iphonesimulator/TvPointer.app
+          # 같은 규칙으로 답하는 가짜 티비를 띄워 연결까지 확인한다.
+          python3 ../test/fake_tv.py 123456 > ../fake_tv.log & 
+          xcrun simctl launch $ID com.anrak.tvpointer -host 127.0.0.1 -code 123456; sleep 12
+          xcrun simctl io $ID screenshot ../out/ios.png
+          cat ../fake_tv.log; grep -q '연결' ../fake_tv.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ios, path: tv-pointer/out }
   release:
-    needs: [android]
+    needs: [android, ios]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -68,4 +102,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete tv-pointer -y --cleanup-tag || true
-          gh release create tv-pointer out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 시험 ${{ needs.android.result }}"
+          gh release create tv-pointer out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "티비 포인터" --notes "빌드 ${{ github.run_number }} · 안드로이드 ${{ needs.android.result }} · 아이폰 ${{ needs.ios.result }}"
