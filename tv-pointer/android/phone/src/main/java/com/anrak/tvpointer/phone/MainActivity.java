@@ -33,7 +33,6 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -115,17 +114,14 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private View build() {
         LinearLayout root = column();
         root.setBackgroundColor(BG);
-        int m = dp(16);
-        root.setOnApplyWindowInsetsListener((v, in) -> {
-            v.setPadding(m, in.getSystemWindowInsetTop() + dp(8), m, in.getSystemWindowInsetBottom() + dp(12));
-            return in;
-        });
+        root.setPadding(dp(12), dp(8), dp(12), dp(8));
 
         LinearLayout top = row();
         status = label("연결할 티비를 골라 주세요", 15, DIM);
         status.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(status, new LinearLayout.LayoutParams(0, dp(52), 1));
         top.addView(key("연결", v -> chooseConnection()), new LinearLayout.LayoutParams(dp(76), dp(48)));
+        top.setPadding(dp(4), 0, dp(4), 0);
         root.addView(top);
 
         LinearLayout mid = row();
