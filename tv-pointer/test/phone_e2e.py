@@ -29,3 +29,17 @@ ok = a and b and c and b[0] > a[0] and c[1] < b[1]
 if not ok:
     print(adb('shell', 'dumpsys', 'window', 'windows')[:6000]); print(adb('logcat', '-d', '-t', '200')); sys.exit('실패: 자이로로 포인터가 움직이지 않음')
 print('폰 시험 통과')
+
+# 블루투스로 쓸 때의 방향키 화면 (가상 기기에서는 연결까지는 안 된다)
+for p in ('BLUETOOTH_CONNECT', 'BLUETOOTH_ADVERTISE'): adb('shell', 'pm', 'grant', PH, 'android.permission.' + p)
+adb('shell', 'am', 'force-stop', PH)
+adb('shell', f"run-as {PH} sh -c 'cat > shared_prefs/remote.xml'", input='<map><string name="mode">bt</string><string name="device">00:11:22:33:44:55</string></map>')
+adb('shell', 'am', 'start', '-n', PH + '/.MainActivity'); time.sleep(4)
+shot('9_블루투스_포인터')
+adb('shell', 'uiautomator', 'dump', '/sdcard/w.xml')
+x = adb('shell', 'cat', '/sdcard/w.xml')
+m = re.search(r'text="방향키"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+if not m: print(adb('logcat', '-d', '-t', '200')); sys.exit('실패: 방향키 버튼이 없음 ' + x[:1500])
+l, t, r, b = map(int, m.groups()); adb('shell', 'input', 'tap', str((l + r) // 2), str((t + b) // 2)); time.sleep(1)
+shot('10_블루투스_방향키')
+if 'FATAL EXCEPTION' in adb('logcat', '-d'): print(adb('logcat', '-d', '*:E')); sys.exit('실패: 앱이 꺼짐')

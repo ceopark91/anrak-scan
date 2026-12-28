@@ -25,16 +25,18 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -46,7 +48,10 @@ import java.util.List;
 @SuppressLint({"MissingPermission", "ClickableViewAccessibility"})
 public final class MainActivity extends Activity implements SensorEventListener {
     private static final int BG = 0xFF16181C, KEY = 0xFF272A31, DIM = 0xFFB8BEC8, ACCENT = 0xFFE0245E;
-    private static final int LONG_MS = 550, SETTLE_MS = 130, SCROLL_DP = 34;
+    private static final int KEY_DOWN = 0xFF3A3F4A;
+    private static final int SETTLE_MS = 100, REPEAT_AFTER_MS = 400, REPEAT_MS = 130;
+    /** 이동을 모아 보내는 간격. 너무 자주 보내면 블루투스가 밀려 늦게 따라온다. */
+    private static final float SEND_SEC = 0.014f;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final PointerMath math = new PointerMath();
@@ -54,16 +59,18 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private SharedPreferences prefs;
     private SensorManager sensors;
     private Remote remote;
-    private boolean linked, pointerOn = true, frozen;
+    private boolean linked, arrowMode, frozen;
+    private float moveX, moveY, moveTime;
     private long lastGyro;
     private float sensitivity;
-    private TextView status, pointerKey;
-    private LinearLayout arrows;
+    private TextView status, pointerTab, arrowTab;
+    private LinearLayout tabs;
+    private PadView pad;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("remote", MODE_PRIVATE);
-        sensitivity = prefs.getFloat("sensitivity", 1);
+        sensitivity = prefs.getFloat("speed", 1);
         sensors = getSystemService(SensorManager.class);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(build());
@@ -77,7 +84,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
     @Override protected void onResume() {
         super.onResume();
         lastGyro = 0;
-        sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), 10_000);
+        math.reset();
+        sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE), 5_000);
         sensors.registerListener(this, sensors.getDefaultSensor(Sensor.TYPE_GRAVITY), 20_000);
     }
 
@@ -102,99 +110,90 @@ public final class MainActivity extends Activity implements SensorEventListener 
         }
         float dt = lastGyro == 0 ? 0 : (e.timestamp - lastGyro) * 1e-9f;
         lastGyro = e.timestamp;
-        if (!linked || !pointerOn || frozen) return;
-        if (math.step(e.values[0], e.values[1], e.values[2], up[0], up[1], up[2], dt, sensitivity))
-            remote.move(math.dx, math.dy);
+        boolean moved = math.step(e.values[0], e.values[1], e.values[2], up[0], up[1], up[2], dt, sensitivity);
+        if (!linked || arrowMode || frozen) return;
+        if (moved) { moveX += math.dx; moveY += math.dy; }
+        moveTime += dt;
+        if (moveTime < SEND_SEC) return;
+        moveTime = 0;
+        if (moveX == 0 && moveY == 0) return;
+        remote.move(moveX, moveY);
+        math.sent(moveX, moveY);
+        moveX = moveY = 0;
     }
 
     private final Runnable unfreeze = () -> frozen = false;
 
+    /** 버튼을 만지는 동안 포인터를 세우고, 손을 대면서 밀린 만큼 되돌린다. */
+    private void hold(boolean down) {
+        main.removeCallbacks(unfreeze);
+        if (!down) { main.postDelayed(unfreeze, SETTLE_MS); return; }
+        if (!frozen && linked && !arrowMode && math.rewind()) remote.move(math.dx, math.dy);
+        moveX = moveY = 0;
+        frozen = true;
+    }
+
     // ---- 화면 ----
 
+    /**
+     * 한 손으로 쥐고 엄지로 쓰는 배치. 자주 쓰는 판과 뒤로·홈을 아래에, 가끔 쓰는 것을 위에 둔다.
+     */
     private View build() {
         LinearLayout root = column();
         root.setBackgroundColor(BG);
-        root.setPadding(dp(12), dp(8), dp(12), dp(8));
+        root.setPadding(dp(16), dp(8), dp(16), dp(16));
 
         LinearLayout top = row();
-        status = label("연결할 티비를 골라 주세요", 15, DIM);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(status, new LinearLayout.LayoutParams(0, dp(52), 1));
-        top.addView(key("연결", v -> chooseConnection()), new LinearLayout.LayoutParams(dp(76), dp(48)));
-        top.setPadding(dp(4), 0, dp(4), 0);
-        root.addView(top);
+        status = label("연결할 티비를 골라 주세요", 14, DIM);
+        status.setMaxLines(2);
+        top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        View settings = icon(R.drawable.ic_settings, "설정", null);
+        settings.setOnClickListener(v -> showSettings());
+        top.addView(settings, new LinearLayout.LayoutParams(dp(52), dp(48)));
+        root.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
 
-        LinearLayout mid = row();
-        TextView ok = key("누르기", null);
-        ok.setTextSize(22);
-        ok.setOnTouchListener(this::onPress);
-        mid.addView(ok, weight(3));
-        TextView strip = key("▲\n\n밀어서\n넘기기\n\n▼", null);
-        strip.setTextColor(DIM);
-        strip.setOnTouchListener(new ScrollTouch());
-        mid.addView(strip, weight(1));
-        root.addView(mid, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(keys(icon(R.drawable.ic_mute, "음소거", "q"), icon(R.drawable.ic_vol_down, "음량 작게", "d"),
+                icon(R.drawable.ic_vol_up, "음량 크게", "u"), icon(R.drawable.ic_play, "재생·멈춤", "y")), size(64, 8));
 
-        arrows = row();
-        for (String[] k : new String[][]{{"◀", "L"}, {"▲", "U"}, {"확인", "O"}, {"▼", "D"}, {"▶", "R"}}) arrows.addView(cmd(k[0], k[1]), weight(1));
-        arrows.setVisibility(View.GONE);
-        root.addView(arrows, new LinearLayout.LayoutParams(-1, dp(60)));
+        tabs = row();
+        pointerTab = tab("포인터", false);
+        arrowTab = tab("방향키", true);
+        tabs.addView(pointerTab, weight(1));
+        tabs.addView(arrowTab, weight(1));
+        root.addView(tabs, size(52, 12));
 
-        root.addView(keys(cmd("뒤로", "b"), cmd("홈", "h"), cmd("재생·멈춤", "y")), new LinearLayout.LayoutParams(-1, dp(72)));
-        root.addView(keys(cmd("음량 −", "d"), cmd("음소거", "q"), cmd("음량 +", "u")), new LinearLayout.LayoutParams(-1, dp(72)));
-        pointerKey = key("", v -> { pointerOn = !pointerOn; showPointerKey(); });
-        showPointerKey();
-        root.addView(keys(pointerKey, key("글자 입력", v -> askText()), key("감도", v -> askSensitivity())), new LinearLayout.LayoutParams(-1, dp(64)));
+        pad = new PadView(this, KEY, KEY_DOWN, Color.WHITE, DIM, new PadView.Listener() {
+            @Override public void hold(boolean down) { MainActivity.this.hold(down); }
+            @Override public void tap() { send(arrowMode ? "O" : "c", ""); }
+            @Override public void longPress() { send(arrowMode ? "P" : "l", ""); }
+            @Override public void scroll(String dir) { send("s", dir); }
+            @Override public void key(String dir) { send(dir, ""); }
+        });
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, 0, 1);
+        pp.setMargins(dp(4), dp(12), dp(4), 0);
+        root.addView(pad, pp);
+
+        root.addView(keys(wide(R.drawable.ic_back, "뒤로", "b"), wide(R.drawable.ic_home, "홈", "h")), size(80, 12));
+        setArrowMode(false);
         return root;
     }
 
-    private void showPointerKey() {
-        pointerKey.setText(pointerOn ? "포인터 켜짐" : "포인터 꺼짐");
-        pointerKey.setTextColor(pointerOn ? Color.WHITE : DIM);
+    private void setArrowMode(boolean on) {
+        arrowMode = on;
+        pad.setArrows(on);
+        for (TextView t : new TextView[]{pointerTab, arrowTab}) {
+            boolean picked = (t == arrowTab) == on;
+            t.setTextColor(picked ? BG : DIM);
+            ((GradientDrawable) ((RippleDrawable) t.getBackground()).getDrawable(0)).setColor(picked ? Color.WHITE : KEY);
+            t.setSelected(picked);
+        }
     }
 
-    private boolean longSent;
-    private final Runnable longPress = () -> { longSent = true; send("l", ""); };
-
-    /** 누르는 순간 폰이 흔들려 포인터가 밀리지 않게, 손을 댄 동안 움직임을 멈춘다. */
-    private boolean onPress(View v, MotionEvent e) {
-        int a = e.getActionMasked();
-        if (a == MotionEvent.ACTION_DOWN) {
-            v.setPressed(true);
-            main.removeCallbacks(unfreeze);
-            frozen = true;
-            longSent = false;
-            main.postDelayed(longPress, LONG_MS);
-        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-            v.setPressed(false);
-            main.removeCallbacks(longPress);
-            if (a == MotionEvent.ACTION_UP && !longSent) send("c", "");
-            main.postDelayed(unfreeze, SETTLE_MS);
-        }
-        return true;
-    }
-
-    private final class ScrollTouch implements View.OnTouchListener {
-        private float x, y;
-        @Override public boolean onTouch(View v, MotionEvent e) {
-            int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_DOWN) {
-                x = e.getX();
-                y = e.getY();
-                main.removeCallbacks(unfreeze);
-                frozen = true;
-            } else if (a == MotionEvent.ACTION_MOVE) {
-                float dx = e.getX() - x, dy = e.getY() - y;
-                if (Math.max(Math.abs(dx), Math.abs(dy)) < dp(SCROLL_DP)) return true;
-                // 폰 화면을 미는 것처럼, 위로 밀면 아래 내용이 나온다.
-                if (Math.abs(dy) >= Math.abs(dx)) send("s", dy < 0 ? "D" : "U"); else send("s", dx < 0 ? "R" : "L");
-                x = e.getX();
-                y = e.getY();
-            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                main.postDelayed(unfreeze, SETTLE_MS);
-            }
-            return true;
-        }
+    private void showSettings() {
+        new AlertDialog.Builder(this).setTitle("설정")
+                .setItems(new String[]{"연결 바꾸기", "포인터 빠르기", "글자 입력"}, (d, i) -> {
+                    if (i == 0) chooseConnection(); else if (i == 1) askSensitivity(); else askText();
+                }).show();
     }
 
     /** 폰 옆면 음량 버튼도 티비 음량으로 쓴다. */
@@ -208,8 +207,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void send(String cmd, String arg) {
         if (remote == null || !linked) { toastStatus(); return; }
-        getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        buzz(cmd.equals("s") ? 6 : 14);
         remote.send(cmd, arg);
+    }
+
+    private void buzz(int ms) {
+        getSystemService(Vibrator.class).vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
     }
 
     private void toastStatus() {
@@ -252,7 +255,9 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void connectWifi(String host, String code) {
         disconnect();
-        arrows.setVisibility(View.GONE);
+        tabs.setVisibility(View.GONE);
+        setArrowMode(false);
+        pad.setScrollStep(44);
         prefs.edit().putString("mode", "wifi").putString("host", host).putString("code", code).apply();
         remote = new WifiRemote(host, code, this::onStatus);
     }
@@ -341,7 +346,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void connectBluetooth(String device) {
         disconnect();
-        arrows.setVisibility(View.VISIBLE);
+        tabs.setVisibility(View.VISIBLE);
+        pad.setScrollStep(24);
         remote = new BluetoothRemote(this, adapter(), device == null ? null : adapter().getRemoteDevice(device), this::onStatus);
     }
 
@@ -368,7 +374,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         });
         new AlertDialog.Builder(this).setTitle("포인터 빠르기").setView(bar)
                 .setPositiveButton("확인", null)
-                .setOnDismissListener(d -> prefs.edit().putFloat("sensitivity", sensitivity).apply()).show();
+                .setOnDismissListener(d -> prefs.edit().putFloat("speed", sensitivity).apply()).show();
     }
 
     // ---- 그리기 도우미 ----
@@ -380,6 +386,12 @@ public final class MainActivity extends Activity implements SensorEventListener 
     private LinearLayout.LayoutParams weight(float w) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, w);
         p.setMargins(dp(4), dp(4), dp(4), dp(4));
+        return p;
+    }
+
+    private LinearLayout.LayoutParams size(int height, int above) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(height));
+        p.topMargin = dp(above);
         return p;
     }
 
@@ -397,17 +409,67 @@ public final class MainActivity extends Activity implements SensorEventListener 
         return t;
     }
 
-    private TextView cmd(String s, String c) { return key(s, v -> send(c, "")); }
-
-    private TextView key(String s, View.OnClickListener click) {
-        TextView t = label(s, 16, Color.WHITE);
-        t.setGravity(Gravity.CENTER);
+    private RippleDrawable face() {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(KEY);
-        bg.setCornerRadius(dp(12));
-        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), bg, null));
-        t.setClickable(true);
-        if (click != null) t.setOnClickListener(click);
+        bg.setCornerRadius(dp(18));
+        return new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), bg, null);
+    }
+
+    private TextView tab(String s, boolean arrow) {
+        TextView t = label(s, 15, DIM);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(face());
+        t.setOnClickListener(v -> setArrowMode(arrow));
         return t;
+    }
+
+    private View icon(int drawable, String name, String c) {
+        ImageView v = new ImageView(this);
+        v.setImageResource(drawable);
+        v.setScaleType(ImageView.ScaleType.CENTER);
+        v.setContentDescription(name);
+        v.setBackground(face());
+        if (c != null) press(v, c);
+        return v;
+    }
+
+    /** 그림과 글자가 나란한 넓은 버튼. */
+    private View wide(int drawable, String name, String c) {
+        LinearLayout v = row();
+        v.setGravity(Gravity.CENTER);
+        ImageView i = new ImageView(this);
+        i.setImageResource(drawable);
+        v.addView(i);
+        TextView t = label(name, 17, Color.WHITE);
+        t.setPadding(dp(10), 0, 0, 0);
+        v.addView(t);
+        v.setContentDescription(name);
+        v.setBackground(face());
+        press(v, c);
+        return v;
+    }
+
+    /** 대는 순간 보내서 반응이 빠르다. 음량은 누르고 있으면 계속 바뀐다. */
+    private void press(View v, String c) {
+        boolean repeats = c.equals("u") || c.equals("d");
+        Runnable again = new Runnable() {
+            @Override public void run() { send(c, ""); main.postDelayed(this, REPEAT_MS); }
+        };
+        v.setClickable(true);
+        v.setOnTouchListener((x, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                x.setPressed(true);
+                hold(true);
+                send(c, "");
+                if (repeats) main.postDelayed(again, REPEAT_AFTER_MS);
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                x.setPressed(false);
+                main.removeCallbacks(again);
+                hold(false);
+            }
+            return true;
+        });
     }
 }

@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 /** 폰을 블루투스 마우스·키보드로 보이게 한다. 티비에 앱이 없어도 된다. */
 @SuppressLint("MissingPermission") // 화면(MainActivity)에서 권한을 받은 뒤에만 만든다.
@@ -50,6 +51,7 @@ final class BluetoothRemote implements Remote {
     private BluetoothHidDevice hid;
     private BluetoothDevice connected;
     private float restX, restY;
+    private long lastMove;
     private boolean closed;
 
     /** target이 null이면 티비가 먼저 연결해 오기를 기다린다. */
@@ -107,6 +109,12 @@ final class BluetoothRemote implements Remote {
     static String name(BluetoothDevice d) { return d.getName() == null ? d.getAddress() : d.getName(); }
 
     @Override public void move(float dx, float dy) {
+        long now = SystemClock.uptimeMillis();
+        float dt = Math.max(5, Math.min(50, now - lastMove)) / 1000f;
+        lastMove = now;
+        float k = (float) MouseCurve.correction(Math.hypot(dx, dy) * COUNTS / dt);
+        dx *= k;
+        dy *= k;
         // 정수로 잘린 나머지를 모아 두어 느린 움직임도 놓치지 않는다.
         restX += dx * COUNTS;
         restY += dy * COUNTS;
@@ -136,6 +144,7 @@ final class BluetoothRemote implements Remote {
             case "L": key(0x50); break;
             case "R": key(0x4F); break;
             case "O": key(0x28); break;
+            case "P": key(0x28, 800); break;
             default: break;
         }
     }
@@ -150,9 +159,11 @@ final class BluetoothRemote implements Remote {
         report(MOUSE, bytes(buttons, x, x >> 8, y, y >> 8, wheel));
     }
 
-    private void key(int usage) {
+    private void key(int usage) { key(usage, 30); }
+
+    private void key(int usage, long holdMs) {
         report(KEYS, bytes(0, 0, usage, 0, 0, 0, 0, 0));
-        ui.postDelayed(() -> report(KEYS, new byte[8]), 40);
+        ui.postDelayed(() -> report(KEYS, new byte[8]), holdMs);
     }
 
     private void media(int usage) {
