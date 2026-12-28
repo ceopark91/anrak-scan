@@ -144,6 +144,10 @@ final class BluetoothRemote implements Remote {
             case "L": key(0x50); break;
             case "R": key(0x4F); break;
             case "O": key(0x28); break;
+            case "t": type(arg); break;
+            case "bs": stroke(KeyText.BACKSPACE); break;
+            case "en": stroke(KeyText.ENTER); break;
+            case "ko": stroke(KeyText.RIGHT_ALT << 8); break;
             case "P": key(0x28, 800); break;
             default: break;
         }
@@ -164,6 +168,32 @@ final class BluetoothRemote implements Remote {
     private void key(int usage, long holdMs) {
         report(KEYS, bytes(0, 0, usage, 0, 0, 0, 0, 0));
         ui.postDelayed(() -> report(KEYS, new byte[8]), holdMs);
+    }
+
+    // 글자는 순서대로 하나씩 눌렀다 뗀다. 한꺼번에 보내면 티비가 빠뜨린다.
+    private static final int STROKE_MS = 14;
+    private final java.util.ArrayDeque<Integer> strokes = new java.util.ArrayDeque<>();
+
+    private void type(String text) {
+        for (char c : KeyText.qwerty(text).toCharArray()) {
+            int k = KeyText.key(c);
+            if (k >= 0) stroke(k);
+        }
+    }
+
+    private void stroke(int k) {
+        strokes.add(k);
+        if (strokes.size() == 1) nextStroke();
+    }
+
+    private void nextStroke() {
+        Integer k = strokes.peek();
+        if (k == null) return;
+        report(KEYS, bytes(k >> 8, 0, k & 0xFF, 0, 0, 0, 0, 0));
+        ui.postDelayed(() -> {
+            report(KEYS, new byte[8]);
+            ui.postDelayed(() -> { strokes.poll(); nextStroke(); }, STROKE_MS);
+        }, STROKE_MS);
     }
 
     private void media(int usage) {

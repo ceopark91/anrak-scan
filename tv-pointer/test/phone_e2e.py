@@ -43,3 +43,15 @@ if not m: print(adb('logcat', '-d', '-t', '200')); sys.exit('실패: 방향키 �
 l, t, r, b = map(int, m.groups()); adb('shell', 'input', 'tap', str((l + r) // 2), str((t + b) // 2)); time.sleep(1)
 shot('10_블루투스_방향키')
 if 'FATAL EXCEPTION' in adb('logcat', '-d'): print(adb('logcat', '-d', '*:E')); sys.exit('실패: 앱이 꺼짐')
+
+# 글자 입력 창 (와이파이로 연결된 상태)
+adb('shell', 'am', 'force-stop', PH)
+adb('shell', f"run-as {PH} sh -c 'cat > shared_prefs/remote.xml'", input=xml)
+adb('shell', 'am', 'start', '-n', PH + '/.MainActivity'); time.sleep(4)
+adb('shell', 'uiautomator', 'dump', '/sdcard/w.xml')
+m = re.search(r'content-desc="글자 입력"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', adb('shell', 'cat', '/sdcard/w.xml'))
+l, t, r, b = map(int, m.groups())
+time.sleep(4)  # 좌표를 읽는 동안 꺼졌던 접근성 서비스가 다시 붙기를 기다린다
+adb('shell', 'input', 'tap', str((l + r) // 2), str((t + b) // 2)); time.sleep(3)
+shot('11_글자입력')
+if 'FATAL EXCEPTION' in adb('logcat', '-d'): print(adb('logcat', '-d', '*:E')); sys.exit('실패: 앱이 꺼짐')

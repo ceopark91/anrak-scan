@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Base64;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -107,7 +108,9 @@ final class WifiRemote implements Remote {
         });
     }
 
-    @Override public void send(String cmd, String arg) {
+    @Override public void send(String cmd, String text) {
+        // 글자에는 구분 기호 '|'가 들어갈 수 있어 감싸서 보낸다.
+        String arg = cmd.equals("t") ? Base64.encodeToString(text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) : text;
         io.post(() -> {
             byte[] d = packet(++seq, cmd, arg);
             if (pending.isEmpty()) io.postDelayed(this::retry, RETRY_MS);

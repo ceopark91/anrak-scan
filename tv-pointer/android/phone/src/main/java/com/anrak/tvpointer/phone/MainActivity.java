@@ -29,18 +29,17 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputType;
-import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -153,7 +152,7 @@ public final class MainActivity extends Activity implements SensorEventListener 
         root.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
 
         root.addView(keys(icon(R.drawable.ic_mute, "음소거", "q"), icon(R.drawable.ic_vol_down, "음량 작게", "d"),
-                icon(R.drawable.ic_vol_up, "음량 크게", "u"), icon(R.drawable.ic_play, "재생·멈춤", "y")), size(64, 8));
+                icon(R.drawable.ic_vol_up, "음량 크게", "u"), icon(R.drawable.ic_play, "재생·멈춤", "y"), keyboard()), size(64, 8));
 
         tabs = row();
         pointerTab = tab("포인터", false);
@@ -191,8 +190,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     private void showSettings() {
         new AlertDialog.Builder(this).setTitle("설정")
-                .setItems(new String[]{"연결 바꾸기", "포인터 빠르기", "글자 입력"}, (d, i) -> {
-                    if (i == 0) chooseConnection(); else if (i == 1) askSensitivity(); else askText();
+                .setItems(new String[]{"연결 바꾸기", "포인터 빠르기"}, (d, i) -> {
+                    if (i == 0) chooseConnection(); else askSensitivity();
                 }).show();
     }
 
@@ -353,13 +352,53 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     // ---- 그 밖의 창 ----
 
+    private View keyboard() {
+        View v = icon(R.drawable.ic_keyboard, "글자 입력", null);
+        v.setOnClickListener(x -> askText());
+        return v;
+    }
+
+    /** 폰 키보드로 치고 티비로 보낸다. 창은 열어 둔 채 이어서 쓸 수 있다. */
     private void askText() {
-        if (!(remote instanceof WifiRemote)) { onStatus("글자 입력은 와이파이 연결에서만 돼요.", linked); return; }
+        if (!linked) { toastStatus(); return; }
+        boolean bluetooth = remote instanceof BluetoothRemote;
+        LinearLayout v = column();
+        v.setPadding(dp(20), dp(12), dp(20), dp(4));
         EditText t = new EditText(this);
-        t.setHint("티비 입력칸을 먼저 선택해 주세요");
-        new AlertDialog.Builder(this).setTitle("글자 입력").setView(t)
-                .setPositiveButton("보내기", (d, w) -> send("t", Base64.encodeToString(t.getText().toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP)))
-                .setNegativeButton("취소", null).show();
+        t.setHint("티비에서 입력칸을 먼저 고르세요");
+        t.setSingleLine();
+        t.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        Runnable submit = () -> {
+            if (t.length() == 0) return;
+            send("t", t.getText().toString());
+            t.setText("");
+        };
+        t.setOnEditorActionListener((x, action, e) -> { submit.run(); return true; });
+        v.addView(t);
+        if (bluetooth) {
+            LinearLayout keys = keys(textKey("한/영", "ko"), textKey("지우기", "bs"), textKey("엔터", "en"));
+            v.addView(keys, size(56, 8));
+            TextView note = label("한글이 영문으로 나오면 '한/영'을 누르고 다시 보내세요.", 13, DIM);
+            note.setPadding(dp(4), dp(8), dp(4), 0);
+            v.addView(note);
+        }
+        AlertDialog d = new AlertDialog.Builder(this).setView(v)
+                .setPositiveButton("보내기", null).setNegativeButton("닫기", null).create();
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        // 글자를 치는 동안 포인터가 돌아다니지 않게 한다.
+        hold(true);
+        d.setOnDismissListener(x -> hold(false));
+        d.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(x -> submit.run());
+        t.requestFocus();
+    }
+
+    private TextView textKey(String name, String c) {
+        TextView t = label(name, 15, Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(face());
+        t.setOnClickListener(v -> send(c, ""));
+        return t;
     }
 
     private void askSensitivity() {
