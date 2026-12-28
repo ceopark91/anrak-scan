@@ -5,7 +5,7 @@ sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 # avdmanager와 emulator가 서로 다른 폴더를 보는 일을 막는다.
 export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
-(yes || true) | sdkmanager --install emulator platform-tools "$1" | tail -2
+(yes || true) | sdkmanager --install emulator platform-tools "$1" >/dev/null
 echo no | avdmanager create avd -n t -k "$1" -d "$2"
 emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >emu_t.log 2>&1 &
 EMU=$!

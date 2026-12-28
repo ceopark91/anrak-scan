@@ -12,7 +12,7 @@ def wait(what, fn, sec=40):
         v = fn()
         if v: return v
         time.sleep(1)
-    shot('fail'); print(adb('logcat', '-d', '-t', '300')); sys.exit('실패: ' + what)
+    shot('fail'); print('맨 위:', top(), re.findall(r'.*(?:ResumedActivity|mFocusedApp|Hist #).*', adb('shell', 'dumpsys', 'activity', 'activities'))); print(adb('logcat', '-d', '-t', '120')); sys.exit('실패: ' + what)
 def top():
     m = re.search(r'mResumedActivity.*? (\S+/\S+)', adb('shell', 'dumpsys', 'activity', 'activities')); return m.group(1) if m else ''
 def button():
@@ -20,6 +20,9 @@ def button():
     m = re.search(r'text="접근성 설정 열기"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', adb('shell', 'cat', '/sdcard/w.xml', check=False))
     return m and [int(v) for v in m.groups()]
 
+# 처음 설정을 마친 티비로 만든다. 안 그러면 홈 버튼이 막혀 있다.
+adb('shell', 'settings', 'put', 'global', 'device_provisioned', '1')
+adb('shell', 'settings', 'put', 'secure', 'user_setup_complete', '1')
 adb('shell', 'am', 'start', '-n', PKG + '/.MainActivity')
 box = wait('앱 화면', button)
 code = re.search(r'name="code">(\d{6})<', adb('shell', 'run-as', PKG, 'cat', 'shared_prefs/pairing.xml')).group(1)

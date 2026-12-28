@@ -99,9 +99,11 @@ jobs:
           xcrun simctl install $ID simbuild/Build/Products/Debug-iphonesimulator/TvPointer.app
           # 같은 규칙으로 답하는 가짜 티비를 띄워 연결까지 확인한다.
           python3 ../test/fake_tv.py 123456 > ../fake_tv.log & 
-          xcrun simctl launch $ID com.anrak.tvpointer -host 127.0.0.1 -code 123456; sleep 12
+          xcrun simctl launch $ID com.anrak.tvpointer -host 127.0.0.1 -code 123456
+          for i in $(seq 45); do grep -q '연결' ../fake_tv.log && break; sleep 2; done; sleep 3
           xcrun simctl io $ID screenshot ../out/ios.png
-          cat ../fake_tv.log; grep -q '연결' ../fake_tv.log
+          cat ../fake_tv.log; grep -q '연결' ../fake_tv.log || xcrun simctl spawn $ID log show --last 3m --predicate 'process == "TvPointer"' | tail -40
+          grep -q '연결' ../fake_tv.log
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: ios, path: tv-pointer/out }

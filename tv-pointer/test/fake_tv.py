@@ -1,6 +1,6 @@
 """아이폰 앱 연결 확인용 가짜 티비. 사용: fake_tv.py 번호"""
 import socket, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 45671)); s.settimeout(60)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(('127.0.0.1', 45671)); s.settimeout(400)
 first = True
 try:
     while True:
